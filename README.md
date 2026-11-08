@@ -1,5 +1,7 @@
 # mb-dispatch for ZCode
 
+全中文介绍与功能说明：[`docs/zh-CN.md`](docs/zh-CN.md)。
+
 `mb-dispatch` assigns ZCode issue work to four roles: coordinator, worker, complex, and reviewer. It selects models from the ZCode installation on the machine where it runs and saves its own choices separately from provider credentials.
 
 This repository contains the distributable skill only. It does not contain a machine-specific model catalog, dispatch configuration, credentials, session state, or cached Python files.
