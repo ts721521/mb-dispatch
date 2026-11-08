@@ -5,8 +5,6 @@ description: Dispatch ZCode issue work through small role-based work items with 
 
 # ZCode dispatcher
 
-If this file is not already at `<user-home>/.zcode/skills/mb-dispatch/SKILL.md`, it is not installed. Install the repository root at exactly that skill directory, start a new ZCode session, and invoke the skill by the name `mb-dispatch`. The install commands are in `README.md`. Do not copy this directory into the current project or nest another `mb-dispatch` directory.
-
 Use this skill to plan or launch work for a numbered issue. Keep ZCode and Codex roots separate, use one worktree per issue, and prefer the shortest workflow that can safely deliver the requested result.
 
 Before choosing a model, load the global configuration with `scripts/dispatch_config.py`. Modes, role prompts, and role model order are shared by every project; legacy `<project>/.mb-dispatch/zcode.json` files are ignored. The available model catalog is re-read from ZCode's own `~/.zcode/v2/config.json` provider/model entries on each load and spawn. The dispatcher stores no provider credentials, endpoints, headers, tokens, or environment values. The modes are `tier`, `flash-all`, `flash-everything`, and `single-model`; modes choose models and their order, not role responsibilities. Configuration changes affect new work only. A `worker` remains a worker in every mode; choose `complex` explicitly when the work requires it.
@@ -16,7 +14,7 @@ Before choosing a model, load the global configuration with `scripts/dispatch_co
 - `coordinator`: understand the goal, create the fewest necessary work items, assign ownership and dependencies, and aggregate product and knowledge status. It normally does not edit production code.
 - `worker`: implement a bounded ordinary change within ownership, reuse existing patterns, and run the smallest checks that prove the acceptance criteria. Do not add unrequested abstractions, gates, dependencies, or cleanup.
 - `complex`: follow the worker contract for cross-module, migration, or blocking black-box work. Reverse only enough of a black box to decide and verify the current implementation.
-- `reviewer`: use a fresh session to inspect the fixed diff and verification evidence. Report functional or directly relevant risks with concrete evidence and the smallest repair; do not edit code or block on style preferences.
+- `reviewer`: use a fresh Codex CLI review session to inspect the fixed diff and verification evidence. Report functional or directly relevant risks with concrete evidence and the smallest repair; do not edit code or block on style preferences.
 
 Do not create a fifth role, controller service, state machine, approval file, knowledge adapter, or persistent orchestration layer. The current dispatcher session performs the small amount of controller logic described below.
 
@@ -24,7 +22,7 @@ Do not create a fifth role, controller service, state machine, approval file, kn
 
 Launch role work through `python scripts/spawn.py launch ... --task-json '<JSON>'`. Keep the input small:
 
-The default worker channel is `scripts/zcode_worker_bridge.py`, which uses the installed ZCode CLI's `app-server --stdio` interface. It is discovered from the bundled ZCode installation and receives only the work item, role prompt, and safe provider/model route through `MB_DISPATCH_INPUT_JSON`; it does not read dispatcher credentials or activation state. `--worker-argv-json` remains an explicit test/integration override. If ZCode, Node.js, or the required app-server protocol is unavailable, launch returns a specific bridge error and never reports synthetic success.
+The default reviewer channel is `scripts/codex_review_bridge.py`. It calls the installed Codex CLI with `codex exec review`, passing the selected Codex model with `-m` and the selected provider with `-c model_provider=...`. Magpie is only one possible Codex provider. Execution roles use `scripts/zcode_worker_bridge.py`, which uses the installed ZCode CLI's `app-server --stdio` interface. It is discovered from the bundled ZCode installation and receives only the work item, role prompt, and safe provider/model route through `MB_DISPATCH_INPUT_JSON`; it does not read dispatcher credentials or activation state. `--worker-argv-json` remains an explicit test/integration override. If ZCode, Node.js, or the required app-server protocol is unavailable, launch returns a specific bridge error and never reports synthetic success.
 
 On Windows, omit `--worktrees-root` to use the stable, user-writable short default `<user-home>\\mbw\\<project-key>`, where the project key is a safe repository basename plus a short path hash (at most 24 characters). Prepare the issue worktree directly beneath that root, using the branch as its single directory name; the dispatcher only locates and verifies it and never creates a worktree. Do not default to drive-root paths that may require elevated permissions or deep roots such as `.mb-dispatch\\workers\\...`. Existing callers may still pass an explicit `--worktrees-root`; it is preserved unchanged. If the selected root plus branch exceeds the lightweight path budget, shorten the root or branch before launch rather than changing Windows long-path policy.
 

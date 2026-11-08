@@ -101,6 +101,6 @@ Start a new ZCode session after installation. Invoke the skill by the exact name
 - C：四个角色都优先使用 Flash。
 - D：四个角色共用一个 Flash 模型。
 
-A、B、C 中每个角色都可以排序多个候选模型。没有第五种模式。模型来自目标机器上 ZCode 已启用的模型；本技能不保存供应商密钥、接口地址或令牌。
+A、B、C 中每个角色都可以排序多个候选模型。没有第五种模式。执行模型来自目标机器上 ZCode 已启用的模型；审查模型来自 Codex CLI，Magpie 只是其中一个供应商。审查执行 `codex exec review`。本技能不保存供应商密钥、接口地址或令牌。
 
 工程知识库由当前项目自己配置。项目没有配置时，继续使用项目证据，并把缺失项标为 `needs-verification`。

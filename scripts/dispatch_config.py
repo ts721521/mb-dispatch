@@ -1,4 +1,4 @@
-"""Global dispatcher roles and routes backed by ZCode's live model catalog."""
+"""Global dispatcher roles and routes backed by live model catalogs."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import copy
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -45,6 +46,16 @@ def zcode_path(home: str | Path | None = None) -> Path:
     return root / ".zcode" / "v2" / "config.json"
 
 
+def codex_config_path(home: str | Path | None = None) -> Path:
+    root = Path(home) if home is not None else Path.home()
+    return root / ".codex" / "config.toml"
+
+
+def codex_models_path(home: str | Path | None = None) -> Path:
+    root = Path(home) if home is not None else Path.home()
+    return root / ".codex" / "magpie-models.json"
+
+
 def project_path(project_root: str | Path) -> Path:
     """Legacy location retained for callers; runtime never reads or writes it."""
     return Path(project_root).resolve() / ".mb-dispatch" / "zcode.json"
@@ -52,6 +63,59 @@ def project_path(project_root: str | Path) -> Path:
 
 def _safe_text(value: object, fallback: str) -> str:
     return value.strip() if isinstance(value, str) and value.strip() else fallback
+
+
+def _codex_toml_value(text: str, key: str) -> str | None:
+    match = re.search(rf'(?m)^{re.escape(key)}\s*=\s*"([^"]+)"', text)
+    return match.group(1).strip() if match else None
+
+
+def _codex_providers(text: str) -> list[str]:
+    found = re.findall(r'(?m)^\[model_providers\.([A-Za-z0-9_-]+)\]', text)
+    providers = [item.strip() for item in found if item.strip()]
+    if "openai" not in providers:
+        providers.insert(0, "openai")
+    return list(dict.fromkeys(providers))
+
+
+def read_codex_models(home: str | Path | None = None) -> list[dict]:
+    """Project Codex CLI model choices without copying provider credentials."""
+    config_path = codex_config_path(home)
+    models_path = codex_models_path(home)
+    try:
+        config_text = config_path.read_text(encoding="utf-8")
+        catalog = json.loads(models_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"cannot read Codex model catalog: {models_path}") from exc
+    entries = catalog.get("models") if isinstance(catalog, dict) else None
+    if not isinstance(entries, list):
+        raise ConfigError("Codex model catalog has no model list")
+    providers = _codex_providers(config_text)
+    default_provider = _codex_toml_value(config_text, "model_provider") or providers[0]
+    if default_provider not in providers:
+        providers.insert(0, default_provider)
+    result: list[dict] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        model_key = _safe_text(entry.get("slug"), "")
+        if not model_key:
+            continue
+        model_label = _safe_text(entry.get("display_name"), model_key)
+        for provider_key in providers:
+            result.append({
+                "id": f"codex:{provider_key}::{model_key}",
+                "label": f"{model_label} · Codex · {provider_key}",
+                "provider": provider_key,
+                "provider_label": f"Codex CLI · {provider_key}",
+                "model": model_key,
+                "reasoning_effort": "high",
+                "service_tier": "standard",
+                "enabled": True,
+            })
+    if not result:
+        raise ConfigError("Codex model catalog has no enabled models")
+    return result
 
 
 def read_zcode_models(home: str | Path | None = None) -> list[dict]:
@@ -110,7 +174,10 @@ def _pick_defaults(models: list[dict]) -> tuple[str, str]:
     return flash, strong
 
 
-def default_config(models: list[dict] | None = None) -> dict:
+def default_config(
+    models: list[dict] | None = None,
+    reviewer_models: list[dict] | None = None,
+) -> dict:
     catalog = copy.deepcopy(models) if models is not None else [
         {
             "id": "z-ai::GLM-5.3-Flash", "label": "GLM Flash", "provider": "z-ai",
@@ -129,24 +196,35 @@ def default_config(models: list[dict] | None = None) -> dict:
         },
     ]
     flash, strong = _pick_defaults(catalog)
+    reviewer_catalog = copy.deepcopy(reviewer_models) if reviewer_models is not None else catalog
+    reviewer_flash, reviewer_strong = _pick_defaults(reviewer_catalog)
     strong_first = list(dict.fromkeys((strong, flash)))
     flash_first = list(dict.fromkeys((flash, strong)))
+    reviewer_strong_first = list(dict.fromkeys((reviewer_strong, reviewer_flash)))
+    reviewer_flash_first = list(dict.fromkeys((reviewer_flash, reviewer_strong)))
     return {
         "schema": SCHEMA,
         "active_mode": "tier",
         "role_prompts": copy.deepcopy(DEFAULT_ROLE_PROMPTS),
         "models": catalog,
+        "reviewer_models": reviewer_catalog,
         "modes": {
             "tier": {"label": "按难度分配", "roles": {
                 "coordinator": list(strong_first), "worker": list(flash_first),
-                "complex": list(strong_first), "reviewer": list(strong_first),
+                "complex": list(strong_first), "reviewer": list(reviewer_strong_first),
             }},
             "flash-all": {"label": "执行全部 Flash", "roles": {
                 "coordinator": list(strong_first), "worker": list(flash_first),
-                "complex": list(flash_first), "reviewer": list(strong_first),
+                "complex": list(flash_first), "reviewer": list(reviewer_strong_first),
             }},
-            "flash-everything": {"label": "全部 Flash", "roles": {role: list(flash_first) for role in ROLES}},
-            "single-model": {"label": "单模型", "roles": {role: [flash] for role in ROLES}},
+            "flash-everything": {"label": "全部 Flash", "roles": {
+                **{role: list(flash_first) for role in ROLES if role != "reviewer"},
+                "reviewer": list(reviewer_flash_first),
+            }},
+            "single-model": {"label": "单模型", "roles": {
+                **{role: [flash] for role in ROLES if role != "reviewer"},
+                "reviewer": [reviewer_flash],
+            }},
         },
     }
 
@@ -186,14 +264,17 @@ def _legacy_id_map(saved: dict, catalog: list[dict]) -> dict[str, str]:
 
 
 def align_config(
-    saved: dict | None, catalog: list[dict], *, strict_routes: bool = False,
-    allow_stale: bool = False, route_errors: list[str] | None = None,
+    saved: dict | None, catalog: list[dict], *, reviewer_catalog: list[dict] | None = None,
+    strict_routes: bool = False, allow_stale: bool = False,
+    route_errors: list[str] | None = None,
 ) -> dict:
-    base = default_config(catalog)
+    reviewer_models = reviewer_catalog if reviewer_catalog is not None else catalog
+    base = default_config(catalog, reviewer_models)
+    catalogs = {role: (reviewer_models if role == "reviewer" else catalog) for role in ROLES}
+    mappings = {role: _legacy_id_map(saved or {}, models) for role, models in catalogs.items()}
+    current = {role: {model["id"] for model in models} for role, models in catalogs.items()}
     if saved is None:
         return base
-    mapping = _legacy_id_map(saved, catalog)
-    current_ids = {model["id"] for model in catalog}
     prompts = saved.get("role_prompts")
     if isinstance(prompts, dict):
         for role in ROLES:
@@ -217,11 +298,11 @@ def align_config(
                 stale_items: list[str] = []
                 for item in sequence:
                     target = (
-                        item if strict_routes and item in current_ids
+                        item if strict_routes and item in current[role]
                         else None if strict_routes
-                        else mapping.get(item)
+                        else mappings[role].get(item)
                     )
-                    if target in current_ids and target not in resolved:
+                    if target in current[role] and target not in resolved:
                         resolved.append(target)
                     elif isinstance(item, str):
                         stale_items.append(item)
@@ -229,8 +310,9 @@ def align_config(
                         stale_items.append("<invalid>")
                 if stale_items or not resolved:
                     unavailable = ", ".join(stale_items or ["<empty>"])
+                    source_name = "Codex CLI" if role == "reviewer" else "ZCode"
                     message = (
-                        f"已保存的 {mode_id}/{role} 路线包含不可用的 ZCode 模型 "
+                        f"已保存的 {mode_id}/{role} 路线包含不可用的 {source_name} 模型 "
                         f"{unavailable}；请打开全局配置页面重新选择并保存"
                     )
                     if not allow_stale:
@@ -242,13 +324,15 @@ def align_config(
                 else:
                     base["modes"][mode_id]["roles"][role] = []
     if base["active_mode"] == "single-model":
-        coordinator = base["modes"]["single-model"]["roles"]["coordinator"]
-        if coordinator:
+        execution = base["modes"]["single-model"]["roles"]["coordinator"]
+        reviewer = base["modes"]["single-model"]["roles"]["reviewer"]
+        if execution and reviewer:
             base["modes"]["single-model"]["roles"] = {
-                role: [coordinator[0]] for role in ROLES
+                **{role: [execution[0]] for role in ROLES if role != "reviewer"},
+                "reviewer": [reviewer[0]],
             }
-    single_sequence = base["modes"]["single-model"]["roles"]["coordinator"]
-    model_by_id = {model["id"]: model for model in catalog}
+    single_sequence = base["modes"]["single-model"]["roles"]["reviewer"]
+    model_by_id = {model["id"]: model for model in reviewer_models}
     if (
         allow_stale and single_sequence
         and not _is_flash_model(model_by_id.get(single_sequence[0], {}))
@@ -264,16 +348,21 @@ def load(project_root: str | Path | None = None, *, home: str | Path | None = No
     """Load the one global config; project_root is deprecated and ignored."""
     del project_root
     catalog = read_zcode_models(home)
+    reviewer_catalog = read_codex_models(home)
     saved = _read_saved(user_path(home))
-    return align_config(saved, catalog), "user" if saved is not None else "default"
+    return align_config(saved, catalog, reviewer_catalog=reviewer_catalog), "user" if saved is not None else "default"
 
 
 def load_for_control(*, home: str | Path | None = None) -> tuple[dict, str, list[str]]:
     """Load editable state while exposing, never replacing, stale saved routes."""
     catalog = read_zcode_models(home)
+    reviewer_catalog = read_codex_models(home)
     saved = _read_saved(user_path(home))
     errors: list[str] = []
-    config = align_config(saved, catalog, allow_stale=True, route_errors=errors)
+    config = align_config(
+        saved, catalog, reviewer_catalog=reviewer_catalog,
+        allow_stale=True, route_errors=errors,
+    )
     return config, "user" if saved is not None else "default", errors
 
 
@@ -282,26 +371,32 @@ def validate(data: object) -> None:
         raise ConfigError("unsupported configuration")
     if data.get("active_mode") not in MODES:
         raise ConfigError("unknown active mode")
-    models, modes = data.get("models"), data.get("modes")
-    if not isinstance(models, list) or not models or not isinstance(modes, dict):
+    models, reviewer_models, modes = data.get("models"), data.get("reviewer_models"), data.get("modes")
+    if (
+        not isinstance(models, list) or not models
+        or not isinstance(reviewer_models, list) or not reviewer_models
+        or not isinstance(modes, dict)
+    ):
         raise ConfigError("models and modes are required")
+    catalogs = {"execution": models, "reviewer": reviewer_models}
+    model_ids: dict[str, set[str]] = {"execution": set(), "reviewer": set()}
+    flash_ids: dict[str, set[str]] = {"execution": set(), "reviewer": set()}
     role_prompts = data.get("role_prompts")
     if not isinstance(role_prompts, dict) or set(role_prompts) != set(ROLES) or any(
         not isinstance(value, str) or not value.strip() for value in role_prompts.values()
     ):
         raise ConfigError("invalid role prompts")
-    model_ids: set[str] = set()
-    flash_ids: set[str] = set()
-    for model in models:
-        if not isinstance(model, dict) or set(model) != MODEL_FIELDS:
-            raise ConfigError("invalid model entry")
-        if any(not isinstance(model[key], str) or not model[key].strip() for key in MODEL_FIELDS - {"enabled"}):
-            raise ConfigError("model fields cannot be empty")
-        if model["enabled"] is not True or model["id"] in model_ids:
-            raise ConfigError("duplicate or unavailable model")
-        model_ids.add(model["id"])
-        if _is_flash_model(model):
-            flash_ids.add(model["id"])
+    for catalog_name, catalog in catalogs.items():
+        for model in catalog:
+            if not isinstance(model, dict) or set(model) != MODEL_FIELDS:
+                raise ConfigError("invalid model entry")
+            if any(not isinstance(model[key], str) or not model[key].strip() for key in MODEL_FIELDS - {"enabled"}):
+                raise ConfigError("model fields cannot be empty")
+            if model["enabled"] is not True or model["id"] in model_ids[catalog_name]:
+                raise ConfigError("duplicate or unavailable model")
+            model_ids[catalog_name].add(model["id"])
+            if _is_flash_model(model):
+                flash_ids[catalog_name].add(model["id"])
     if set(modes) != set(MODES):
         raise ConfigError("all built-in modes are required")
     for mode_id in MODES:
@@ -311,14 +406,16 @@ def validate(data: object) -> None:
         roles = mode["roles"]
         if not isinstance(roles, dict) or set(roles) != set(ROLES):
             raise ConfigError("invalid mode roles")
-        for sequence in roles.values():
-            if not isinstance(sequence, list) or not sequence or len(sequence) != len(set(sequence)) or any(item not in model_ids for item in sequence):
+        for role, sequence in roles.items():
+            catalog_name = "reviewer" if role == "reviewer" else "execution"
+            if not isinstance(sequence, list) or not sequence or len(sequence) != len(set(sequence)) or any(item not in model_ids[catalog_name] for item in sequence):
                 raise ConfigError("invalid model order")
         if mode_id == "single-model":
-            sequences = list(roles.values())
-            if any(len(sequence) != 1 for sequence in sequences) or len({tuple(sequence) for sequence in sequences}) != 1:
-                raise ConfigError("single-model must use exactly one shared model")
-            if sequences[0][0] not in flash_ids:
+            execution = [roles[role] for role in ROLES if role != "reviewer"]
+            reviewer = roles["reviewer"]
+            if any(len(sequence) != 1 for sequence in (*execution, reviewer)) or len({tuple(sequence) for sequence in execution}) != 1:
+                raise ConfigError("single-model must use exactly one shared execution model")
+            if execution[0][0] not in flash_ids["execution"] or reviewer[0] not in flash_ids["reviewer"]:
                 raise ConfigError("D · 纯 Flash 模式只能选择名称包含 Flash 的模型")
 
 
@@ -330,7 +427,10 @@ def save(
     del project_root
     if scope != "user":
         raise ConfigError("only global configuration is supported")
-    safe = align_config(data, read_zcode_models(home), strict_routes=True)
+    safe = align_config(
+        data, read_zcode_models(home), reviewer_catalog=read_codex_models(home),
+        strict_routes=True,
+    )
     destination = user_path(home)
     destination.parent.mkdir(parents=True, exist_ok=True)
     persisted = {
@@ -357,7 +457,8 @@ def resolve(data: dict, role: str) -> list[dict]:
     validate(data)
     if role not in ROLES:
         raise ConfigError("unknown role")
-    by_id = {model["id"]: model for model in data["models"]}
+    catalog = data["reviewer_models"] if role == "reviewer" else data["models"]
+    by_id = {model["id"]: model for model in catalog}
     return [copy.deepcopy(by_id[model_id]) for model_id in data["modes"][data["active_mode"]]["roles"][role]]
 
 

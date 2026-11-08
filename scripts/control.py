@@ -70,6 +70,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                     "config": config,
                     "source": source,
                     "catalog_source": "ZCode",
+                    "review_catalog_source": "Codex CLI",
                     "route_errors": route_errors,
                     "about": control_about(),
                 })

@@ -37,7 +37,7 @@
     .mode strong,.mode span { display:block; }
     .mode span { color:var(--muted); font-size:12px; margin-top:3px; }
     .mode.active { border-color:var(--brand); background:var(--soft); box-shadow:0 0 0 1px var(--brand) inset; }
-    .routes { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+    .routes { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
     .route { padding:13px; min-width:0; }
     .route-head { display:flex; justify-content:space-between; margin-bottom:10px; }
     .chain { display:flex; flex-direction:column; gap:6px; margin-bottom:8px; }
@@ -66,7 +66,7 @@
   <main>
     <header>
       <div><h1>全局调度配置</h1><p class="subtitle">适用于所有项目。这里只配置模式、角色模型顺序和角色提示词。</p></div>
-      <div class="actions"><button id="reload">重新读取 ZCode 模型</button><button id="save" class="primary">保存全局配置</button></div>
+      <div class="actions"><button id="reload">重新读取模型</button><button id="save" class="primary">保存全局配置</button></div>
     </header>
     <section class="identity" aria-label="配置身份">
       <div class="identity-item"><strong>平台</strong><span id="aboutPlatform">ZCode</span></div>
@@ -84,7 +84,7 @@
     <div class="section-head"><div><h2>工作模式</h2><p class="hint">只影响之后启动的任务。</p></div></div>
     <section id="modes" class="modes" aria-label="工作模式选择"></section>
 
-    <div class="section-head"><div><h2>角色模型顺序</h2><p class="hint">从上到下依次尝试；ZCode 新增模型会出现在候选中，但不会自动改变已保存路线。</p></div></div>
+    <div class="section-head"><div><h2>角色模型顺序</h2><p class="hint">执行角色使用 ZCode 模型。审查角色通过 Codex CLI 调用，可选择 Codex 已配置的任意供应商；Magpie 只是其中一个供应商。</p></div></div>
     <section id="routes" class="routes"></section>
 
     <section class="panel">
@@ -93,8 +93,12 @@
     </section>
 
     <section class="panel">
-      <div class="section-head"><div><h2>ZCode 模型库（只读）</h2><p class="hint">直接读取 ZCode；连接地址、密钥、请求头和令牌不会显示或保存到调度配置。</p></div><span id="modelCount" class="badge"></span></div>
+      <div class="section-head"><div><h2>执行模型库（只读）</h2><p class="hint">直接读取 ZCode；连接地址、密钥、请求头和令牌不会显示或保存到调度配置。</p></div><span id="modelCount" class="badge"></span></div>
       <div id="models" class="model-list"></div>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><h2>审查模型库（Codex CLI，只读）</h2><p class="hint">读取 Codex CLI 可用模型和供应商。审查调用 `codex exec review`，不读取或保存密钥。</p></div><span id="reviewModelCount" class="badge"></span></div>
+      <div id="reviewModels" class="model-list"></div>
     </section>
     <div id="saveState" class="save-state" role="status" aria-live="polite"></div>
   </main>
@@ -110,15 +114,16 @@
       'single-model':['D','纯 Flash（单模型）','所有角色使用同一个模型']
     };
     const groupMeta = {
-      tier:[['轻量任务',['worker']],['复杂任务',['complex']],['协调与审查',['coordinator','reviewer']]],
-      'flash-all':[['执行',['worker','complex']],['协调与审查',['coordinator','reviewer']]],
-      'flash-everything':[['所有角色',roles]],
-      'single-model':[['统一模型',roles]]
+      tier:[['轻量任务',['worker']],['复杂任务',['complex']],['协调',['coordinator']],['审查（Codex CLI）',['reviewer']]],
+      'flash-all':[['执行',['worker','complex']],['协调',['coordinator']],['审查（Codex CLI）',['reviewer']]],
+      'flash-everything':[['执行角色',['coordinator','worker','complex']],['审查（Codex CLI）',['reviewer']]],
+      'single-model':[['统一执行模型',['coordinator','worker','complex']],['统一审查模型（Codex CLI）',['reviewer']]]
     };
     let cfg, drag = null, timer;
     const el = id => document.getElementById(id);
     const esc = value => String(value).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-    const model = id => cfg.models.find(item=>item.id===id);
+    const catalogFor = group => group[1].includes('reviewer')?cfg.reviewer_models:cfg.models;
+    const model = id => [...cfg.models,...(cfg.reviewer_models||[])].find(item=>item.id===id);
     const isFlash = item => item && (String(item.label).toLowerCase().includes('flash')||String(item.model).toLowerCase().includes('flash'));
     const same = (a,b) => a.length===b.length && a.every((item,index)=>item===b[index]);
 
@@ -139,13 +144,13 @@
       el('aboutScope').textContent=about.scope||'全局唯一，适用于所有项目';
       el('aboutPath').textContent=about.config_path||'';
       el('aboutRelated').textContent=about.related_skill||'mb-dispatch-any 是 Codex/.agents 通用调度技能，不是此 ZCode 配置页的运行包。';
-      el('source').textContent=(body.source==='user'?'已保存全局配置':'尚未保存')+' · 模型来源 '+body.catalog_source;
+      el('source').textContent=(body.source==='user'?'已保存全局配置':'尚未保存')+' · 执行 '+body.catalog_source+' · 审查 '+(body.review_catalog_source||'Codex CLI');
       const stale=body.route_errors||[];
       el('routeWarning').textContent=stale.length?'以下已保存路线没有可用模型，派单已阻断。请逐项重新选择并保存：'+stale.join('、'):'';
       el('routeWarning').className='warning'+(stale.length?' show':'');
       el('saveState').textContent='';
       render();
-      if(showToast) toast('已重新读取 ZCode 模型');
+      if(showToast) toast('已重新读取 ZCode 和 Codex CLI 模型');
     }
     function render(){ renderModes(); renderRoutes(); renderPrompts(); renderModels(); }
     function renderModes(){
@@ -156,21 +161,22 @@
     }
     function routeCard(group,index){
       const seq=sequence(group);
+      const catalog=catalogFor(group);
       if(cfg.active_mode==='single-model'){
-        const options=cfg.models.filter(isFlash).map(item=>`<option value="${esc(item.id)}" ${item.id===seq[0]?'selected':''}>${esc(item.label)}</option>`).join('');
+        const options=catalog.filter(isFlash).map(item=>`<option value="${esc(item.id)}" ${item.id===seq[0]?'selected':''}>${esc(item.label)}</option>`).join('');
         return `<article class="route"><div class="route-head"><strong>${group[0]}</strong></div><select data-single>${options}</select></article>`;
       }
       const chips=seq.map((id,i)=>`<div class="chip" draggable="true" tabindex="0" data-index="${i}"><span>⠿</span><span>${esc(model(id)?.label||id)}</span>${seq.length>1?`<button data-remove="${i}" aria-label="移除">×</button>`:''}</div>`).join('');
-      const options=cfg.models.filter(item=>!seq.includes(item.id)).map(item=>`<option value="${esc(item.id)}">${esc(item.label)}</option>`).join('');
+      const options=catalog.filter(item=>!seq.includes(item.id)).map(item=>`<option value="${esc(item.id)}">${esc(item.label)}</option>`).join('');
       return `<article class="route"><div class="route-head"><strong>${group[0]}</strong><span class="hint">上方优先</span></div><div class="chain" data-group="${index}">${chips}</div><select data-add="${index}"><option value="">＋ 添加候选模型</option>${options}</select></article>`;
     }
     function renderRoutes(){ const current=groups(); el('routes').innerHTML=current.map(routeCard).join(''); }
     function renderPrompts(){ el('rolePrompts').innerHTML=roles.map(role=>`<div><label for="prompt-${role}">${roleNames[role]}</label><textarea id="prompt-${role}" data-role-prompt="${role}">${esc(cfg.role_prompts[role])}</textarea></div>`).join(''); }
-    function renderModels(){ el('modelCount').textContent=cfg.models.length+' 个'; el('models').innerHTML=cfg.models.map(item=>`<div class="model"><strong>${esc(item.label)}</strong><span>${esc(item.provider_label)} · ${esc(item.model)}</span></div>`).join(''); }
+    function renderModels(){ el('modelCount').textContent=cfg.models.length+' 个'; el('models').innerHTML=cfg.models.map(item=>`<div class="model"><strong>${esc(item.label)}</strong><span>${esc(item.provider_label)} · ${esc(item.model)}</span></div>`).join(''); const reviews=cfg.reviewer_models||[]; el('reviewModelCount').textContent=reviews.length+' 个'; el('reviewModels').innerHTML=reviews.map(item=>`<div class="model"><strong>${esc(item.label)}</strong><span>${esc(item.provider_label)} · ${esc(item.model)}</span></div>`).join(''); }
 
     el('modes').onclick=event=>{ const button=event.target.closest('[data-mode]'); if(!button||button.dataset.mode===cfg.active_mode)return; cfg.active_mode=button.dataset.mode; dirty(); renderModes(); renderRoutes(); };
     el('routes').onchange=event=>{
-      if(event.target.dataset.single!==undefined){ roles.forEach(role=>cfg.modes['single-model'].roles[role]=[event.target.value]); dirty(); renderModes(); renderRoutes(); return; }
+      if(event.target.dataset.single!==undefined){ const route=event.target.closest('.route'); const group=groups()[[...el('routes').children].indexOf(route)]; group[1].forEach(role=>cfg.modes['single-model'].roles[role]=[event.target.value]); dirty(); renderModes(); renderRoutes(); return; }
       if(event.target.dataset.add===undefined||!event.target.value)return;
       const group=groups()[+event.target.dataset.add]; setSequence(group,[...sequence(group),event.target.value]); dirty(); renderRoutes();
     };
@@ -180,7 +186,7 @@
     el('routes').ondrop=event=>{ event.preventDefault(); const chain=event.target.closest('.chain'); if(!drag||!chain||+chain.dataset.group!==drag.group)return; const target=event.target.closest('.chip'); const next=[...sequence(groups()[drag.group])]; const item=next.splice(drag.index,1)[0]; next.splice(target?+target.dataset.index:next.length,0,item); setSequence(groups()[drag.group],next); drag=null; dirty(); renderRoutes(); };
     el('rolePrompts').oninput=event=>{ const role=event.target.dataset.rolePrompt; if(role){cfg.role_prompts[role]=event.target.value;dirty();} };
     el('reload').onclick=()=>load(true);
-    el('save').onclick=async()=>{ const response=await fetch('/api/config?token='+encodeURIComponent(token),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({config:cfg})}); const body=await response.json(); if(!response.ok){toast(body.error,true);return;} el('source').textContent='已保存全局配置 · 模型来源 ZCode'; el('routeWarning').className='warning'; el('routeWarning').textContent=''; el('saveState').textContent='已保存 · 全局'; toast('全局配置已保存'); };
+    el('save').onclick=async()=>{ const response=await fetch('/api/config?token='+encodeURIComponent(token),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({config:cfg})}); const body=await response.json(); if(!response.ok){toast(body.error,true);return;} el('source').textContent='已保存全局配置 · 执行 ZCode · 审查 Codex CLI'; el('routeWarning').className='warning'; el('routeWarning').textContent=''; el('saveState').textContent='已保存 · 全局'; toast('全局配置已保存'); };
     load();
   </script>
 </body>

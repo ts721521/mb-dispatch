@@ -33,7 +33,9 @@ BRIDGE_ENV_ALLOWLIST = (
     "APPDATA",
     "LOCALAPPDATA",
     "ZCODE_CLI_PATH",
+    "CODEX_CLI_PATH",
 )
+CODEX_ERROR_PREFIX = "codex review bridge error: "
 WORKTREE_PATH_LIMIT = 240
 WORKTREE_PATH_ERROR = (
     "worktree path is too long; use a shorter --worktrees-root or branch"
@@ -465,8 +467,10 @@ def main(argv: list[str] | None = None) -> int:
             else os.environ.get("MB_DISPATCH_WORKER_ARGV_JSON")
         )
         using_default_bridge = raw is None
+        using_codex_review = using_default_bridge and role == "reviewer"
         if using_default_bridge:
-            bridge = Path(__file__).with_name("zcode_worker_bridge.py")
+            bridge_name = "codex_review_bridge.py" if using_codex_review else "zcode_worker_bridge.py"
+            bridge = Path(__file__).with_name(bridge_name)
             if not bridge.is_file():
                 raise WorkerCommandError()
             worker_argv = [sys.executable, str(bridge)]
@@ -534,7 +538,8 @@ def main(argv: list[str] | None = None) -> int:
         ):
             if using_default_bridge:
                 safe_error = completed.stderr.strip()
-                if safe_error.startswith(BRIDGE_ERROR_PREFIX):
+                prefix = CODEX_ERROR_PREFIX if using_codex_review else BRIDGE_ERROR_PREFIX
+                if safe_error.startswith(prefix):
                     print(safe_error.splitlines()[0], file=sys.stderr)
                     return 2
             raise NativeDispatchError()
