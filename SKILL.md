@@ -5,6 +5,8 @@ description: Dispatch ZCode issue work through small role-based work items with 
 
 # ZCode dispatcher
 
+If this file is not already at `<user-home>/.zcode/skills/mb-dispatch/SKILL.md`, it is not installed. Install the repository root at exactly that skill directory, start a new ZCode session, and invoke the skill by the name `mb-dispatch`. The install commands are in `README.md`. Do not copy this directory into the current project or nest another `mb-dispatch` directory.
+
 Use this skill to plan or launch work for a numbered issue. Keep ZCode and Codex roots separate, use one worktree per issue, and prefer the shortest workflow that can safely deliver the requested result.
 
 Before choosing a model, load the global configuration with `scripts/dispatch_config.py`. Modes, role prompts, and role model order are shared by every project; legacy `<project>/.mb-dispatch/zcode.json` files are ignored. The available model catalog is re-read from ZCode's own `~/.zcode/v2/config.json` provider/model entries on each load and spawn. The dispatcher stores no provider credentials, endpoints, headers, tokens, or environment values. The modes are `tier`, `flash-all`, `flash-everything`, and `single-model`; modes choose models and their order, not role responsibilities. Configuration changes affect new work only. A `worker` remains a worker in every mode; choose `complex` explicitly when the work requires it.

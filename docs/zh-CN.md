@@ -2,6 +2,37 @@
 
 `mb-dispatch` 是给 ZCode 使用的通用任务调度技能。它把一项工单拆成边界明确的小任务，按角色选择模型并启动工作，再用独立会话审查改动。它适用于多个项目，不绑定某一台电脑、某一个仓库地址或某一套本机配置。
 
+## 其他 AI 如何安装和使用
+
+看到本仓库地址时，先安装，不要直接在当前项目里使用。仓库根目录就是技能目录。
+
+安装后必须存在这个文件：
+
+```text
+<user-home>/.zcode/skills/mb-dispatch/SKILL.md
+```
+
+Windows 对应 `%USERPROFILE%\.zcode\skills\mb-dispatch\SKILL.md`。不要多套一层变成 `mb-dispatch\mb-dispatch\SKILL.md`，也不要安装到当前项目或 Codex 技能目录。
+
+Windows PowerShell：
+
+```powershell
+$dest = Join-Path $env:USERPROFILE ".zcode\skills\mb-dispatch"
+New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+if (Test-Path (Join-Path $dest ".git")) {
+  git -C $dest pull --ff-only
+} elseif (Test-Path $dest) {
+  throw "目标已存在但不是本仓库。先移开它，不要在里面再套一层 mb-dispatch。"
+} else {
+  git clone https://github.com/ts721521/mb-dispatch.git $dest
+}
+Test-Path (Join-Path $dest "SKILL.md")
+```
+
+这是私有仓库，克隆前 Git 或 GitHub CLI 必须已有读取权限。不要把令牌写进技能。没有 Git 时，下载 ZIP 并把根目录内容放到同一位置，不要复制 `.git`、`__pycache__` 或其他机器的 `config.json`。
+
+安装后新开 ZCode 会话。技能名称是 `mb-dispatch`。用户要求派工或审查时，先按这个名称调用技能，再执行已安装的 `SKILL.md`。不要另写调度器。改模型时先在 ZCode 启用模型，再运行 `python scripts/control.py`。
+
 ## 能做什么
 
 - 读取目标机器上 ZCode 已启用的模型，不读取或保存供应商密钥。
@@ -59,21 +90,12 @@ python scripts/control.py
 
 它全局作用于之后启动的任务，不改变已经运行的任务。
 
-## 安装
-
-要求：
+## 安装后的使用条件
 
 - 已安装 ZCode，并且至少启用一个模型。
 - Python 3.11 或更新版本，命令名为 `python`。
 - 每个工单使用独立的 Git 工作树。Windows 上未指定位置时，默认使用 `<用户主目录>\mbw\<项目标识>\<分支名>`。
-
-把本仓库内容复制到：
-
-```text
-<用户主目录>/.zcode/skills/mb-dispatch/
-```
-
-不要复制 `.git`、`__pycache__`，也不要复制其他机器的 `config.json`。复制后重启 ZCode 或开启新会话。
+- 新会话的技能列表出现 `mb-dispatch` 后，才能按 `SKILL.md` 派工。安装位置和命令以本文开头的「其他 AI 如何安装和使用」为准。
 
 ## 使用边界
 
